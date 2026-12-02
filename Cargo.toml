@@ -2,6 +2,7 @@
 name = "bezotcorp-publication"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Secure and reliable artifact publication"
 repository = "https://github.com/BezotCorp/publication"
 readme = "README.md"
@@ -11,3 +12,9 @@ name = "publication"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
