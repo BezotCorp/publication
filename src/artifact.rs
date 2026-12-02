@@ -1,10 +1,6 @@
-use std::{
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use crate::sha256;
 
 pub(crate) struct Artifact {
     path: PathBuf,
@@ -52,35 +48,12 @@ impl Artifact {
         Ok(Self {
             path: path.canonicalize().map_err(|error| error.to_string())?,
             name,
-            digest: Self::fingerprint(path)?,
+            digest: sha256::fingerprint(path)?,
         })
     }
 
-    pub(crate) fn fingerprint(path: &Path) -> Result<String, String> {
-        let mut file = File::open(path).map_err(|error| error.to_string())?;
-
-        let mut digest = Sha256::new();
-        let mut buffer = [0_u8; 65536];
-
-        loop {
-            let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
-
-            if count == 0 {
-                break;
-            }
-
-            digest.update(&buffer[..count]);
-        }
-
-        Ok(digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>())
-    }
-
     pub(crate) fn verify(&self) -> Result<(), String> {
-        if Self::fingerprint(&self.path)? != self.digest {
+        if sha256::fingerprint(&self.path)? != self.digest {
             return Err(format!(
                 "Artifact changed during publication: {}",
                 self.name

@@ -2,6 +2,8 @@ use std::{collections::HashSet, path::Path};
 
 use serde_json::Value;
 
+use crate::destination_report::DestinationReport;
+
 use crate::{
     artifact::Artifact, github::Github, github_asset::GithubAsset, github_policy::GithubPolicy,
     github_release::GithubRelease, github_transport, process, publication_state::PublicationState,
@@ -175,7 +177,39 @@ impl GithubPublication {
         self.verify_tag(release.draft())
     }
 
-    pub(crate) fn publish(&self, artifacts: &[Artifact], notes: &Path) -> Result<(), String> {
+    pub(crate) fn preflight(&self, artifacts: &[Artifact]) -> Result<(), String> {
+        self.github.verify_access()?;
+        self.verify_commit()?;
+
+        Github::validate_policy(&self.policy(artifacts))?;
+
+        for artifact in artifacts {
+            artifact.verify()?;
+        }
+
+        if let Some(release) = self.github.release(&self.tag)? {
+            self.verify_source(&release)?;
+            self.verify_assets(&release, artifacts, release.draft())?;
+
+            if !release.draft() {
+                return Ok(());
+            }
+        }
+
+        if self.require_immutable
+            && self.api("immutable-releases")?["enabled"].as_bool() != Some(true)
+        {
+            return Err("Repository immutable releases are not enabled".into());
+        }
+
+        self.verify_tag(true)
+    }
+
+    pub(crate) fn publish(
+        &self,
+        artifacts: &[Artifact],
+        notes: &Path,
+    ) -> Result<DestinationReport, String> {
         self.github.verify_access()?;
         self.verify_commit()?;
 
@@ -194,7 +228,11 @@ impl GithubPublication {
             if !release.draft() {
                 self.verify_assets(release, artifacts, false)?;
 
-                return Ok(());
+                return Ok(DestinationReport::new(
+                    format!("github:{}", self.github.repository()),
+                    PublicationState::Complete,
+                    Vec::new(),
+                ));
             }
         }
 
@@ -284,6 +322,10 @@ impl GithubPublication {
         self.verify_source(&published)?;
         self.verify_assets(&published, artifacts, false)?;
 
-        Ok(())
+        Ok(DestinationReport::new(
+            format!("github:{}", self.github.repository()),
+            PublicationState::Complete,
+            Vec::new(),
+        ))
     }
 }

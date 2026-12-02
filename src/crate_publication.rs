@@ -1,94 +1,137 @@
-use std::process::Command;
+use std::{thread, time::Duration};
 
 use semver::Version;
-use serde_json::Value;
 
-use crate::{crates_io::CratesIo, http_client, process, publication_state::PublicationState};
+use crate::{
+    cargo_package::CargoPackage, crate_package::CratePackage, crates_io::CratesIo,
+    destination_report::DestinationReport, http_client, publication_state::PublicationState,
+    registry_error::RegistryError,
+};
 
 pub(crate) struct CratePublication {
-    name: String,
-    version: Version,
+    cargo: CargoPackage,
+    registry: CratesIo,
+    package: CratePackage,
 }
 
 impl CratePublication {
-    pub(crate) fn new(name: String, version: Version) -> Result<Self, String> {
-        CratesIo::validate_name(&name)?;
+    pub(crate) fn prepare(
+        name: String,
+        version: Version,
+        commit: Option<&str>,
+    ) -> Result<Self, String> {
+        let cargo = CargoPackage::discover(name, version)?;
 
-        let output = process::execute(Command::new("cargo").args([
-            "metadata",
-            "--locked",
-            "--no-deps",
-            "--format-version",
-            "1",
-        ]))?;
-
-        let metadata: Value = serde_json::from_str(&output).map_err(|error| error.to_string())?;
-
-        let packages = metadata["packages"]
-            .as_array()
-            .ok_or("Missing Cargo packages")?;
-
-        let package = packages
-            .iter()
-            .find(|package| package["name"].as_str() == Some(&name))
-            .ok_or("Requested Cargo package was not found")?;
-
-        let declared = package["version"]
-            .as_str()
-            .ok_or("Missing Cargo package version")?;
-
-        if declared != version.to_string() {
-            return Err(format!("Cargo version {declared} does not match {version}"));
+        if let Some(commit) = commit {
+            cargo.verify_source(commit)?;
         }
 
-        if package["publish"].as_array().is_some_and(|registries| {
-            !registries
-                .iter()
-                .any(|registry| registry.as_str() == Some("crates-io"))
-        }) {
-            return Err("Cargo package cannot be published".into());
-        }
-
-        Ok(Self { name, version })
-    }
-
-    pub(crate) fn publish(&self) -> Result<(), String> {
         let registry = CratesIo::new(http_client::create()?);
 
-        let report = registry.check(&self.name, &self.version)?;
+        let initial = registry.check(cargo.name(), cargo.version())?;
 
-        match report.state() {
-            PublicationState::Complete => return Ok(()),
-            PublicationState::Absent => {}
-            _ => return Err("Existing crate publication is invalid".into()),
+        if initial.state() == PublicationState::Invalid {
+            return Err(Self::invalid(&initial));
         }
 
-        process::execute(
-            Command::new("cargo")
-                .args([
-                    "publish",
-                    "--locked",
-                    "--registry",
-                    "crates-io",
-                    "--package",
-                ])
-                .arg(&self.name),
-        )?;
+        let package = CratePackage::prepare(&cargo)?;
+
+        if let Some(commit) = commit {
+            cargo.verify_source(commit)?;
+        }
+
+        let publication = Self {
+            cargo,
+            registry,
+            package,
+        };
+
+        publication.preflight()?;
+
+        Ok(publication)
+    }
+
+    fn inspect(&self) -> Result<DestinationReport, RegistryError> {
+        self.registry.check_integrity(
+            self.cargo.name(),
+            self.cargo.version(),
+            Some(self.package.checksum()),
+        )
+    }
+
+    fn invalid(report: &DestinationReport) -> String {
+        format!(
+            "Invalid crate publication: {}",
+            report.diagnostics().join("; ")
+        )
+    }
+
+    pub(crate) fn preflight(&self) -> Result<DestinationReport, String> {
+        self.package.verify()?;
+
+        let report = self.inspect()?;
+
+        match report.state() {
+            PublicationState::Complete | PublicationState::Absent => Ok(report),
+            _ => Err(Self::invalid(&report)),
+        }
+    }
+
+    pub(crate) fn publish(&self, commit: Option<&str>) -> Result<DestinationReport, String> {
+        if let Some(commit) = commit {
+            self.cargo.verify_source(commit)?;
+        }
+
+        let report = self.preflight()?;
+
+        if report.state() == PublicationState::Complete {
+            return Ok(report);
+        }
+
+        self.package.verify()?;
+
+        let publication = self.cargo.publish();
+
+        let mut last_observation = "Published version is not visible".to_owned();
 
         for attempt in 0..12 {
-            let report = registry.check(&self.name, &self.version)?;
+            match self.inspect() {
+                Ok(report) => match report.state() {
+                    PublicationState::Complete => {
+                        self.package.verify()?;
 
-            match report.state() {
-                PublicationState::Complete => return Ok(()),
-                PublicationState::Absent => {}
-                _ => return Err("Published crate is invalid".into()),
+                        if let Some(commit) = commit {
+                            self.cargo.verify_source(commit)?;
+                        }
+
+                        return Ok(report);
+                    }
+                    PublicationState::Absent => {
+                        last_observation = "Published version is not visible".into();
+                    }
+                    _ => return Err(Self::invalid(&report)),
+                },
+                Err(RegistryError::Temporary(error)) => {
+                    last_observation = error;
+                }
+                Err(RegistryError::Invalid(error)) => {
+                    return Err(error);
+                }
             }
 
             if attempt < 11 {
-                std::thread::sleep(std::time::Duration::from_secs(5));
+                thread::sleep(Duration::from_secs(5));
             }
         }
 
-        Err("Crate publication could not be confirmed".into())
+        match publication {
+            Ok(()) => Err(format!(
+                "Crate publication could not be confirmed: {last_observation}"
+            )),
+            Err(error) => Err(format!(
+                "Crate publication failed and could not be confirmed: \
+                 {error}; last registry observation: {last_observation}"
+            )),
+        }
     }
 }

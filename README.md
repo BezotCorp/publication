@@ -98,9 +98,38 @@ Publication verifies the declared package version and publication
 eligibility, invokes Cargo with the locked dependency graph and
 explicitly selects crates.io.
 
-An already published, non-yanked version is treated as complete.
-This does not currently establish byte-for-byte equivalence with
-a locally generated crate package.
+Publication prepares the Cargo package before publishing to any
+requested destination and records its SHA-256 checksum.
+
+An existing crate version is accepted only if it is not yanked
+and its registry checksum matches the prepared package.
+
+Cargo remains responsible for uploading the crate. Cargo may
+regenerate the archive during publication, so the prepared
+checksum is an expected checksum, not a guarantee of the bytes
+that Cargo will send.
+
+Publication confirms the registry checksum after the upload and
+verifies that the local archive has not changed. A mismatch is
+reported as an error. It cannot undo a crate version already
+accepted by crates.io.
+
+If Cargo reports an error, Publication inspects the registry
+before reporting failure. Temporary connection errors, server
+errors and rate limits during reconciliation are retried.
+Invalid registry responses and checksum conflicts are rejected.
+
+The `check` command validates the remote checksum format but does
+not compare it against a local package. Byte-for-byte comparison
+is performed by the `publish` command.
+
+When GitHub and crates.io are requested together, the local Cargo
+package must belong to a clean Git repository whose HEAD matches
+the requested release commit.
+
+All requested destinations are inspected before remote mutation.
+This preflight does not reserve a remote version or prevent
+concurrent changes.
 
 ## Publication states
 
@@ -120,8 +149,8 @@ a locally generated crate package.
 | `2`  | Invalid command-line arguments.                  |
 | `3`  | Invalid publication or operational failure.      |
 
-Inspection prints destination states and the aggregate
-`publication_state` to standard output. Diagnostics are written
+Successful inspection and publication print destination states
+and the aggregate `publication_state` to standard output. Diagnostics are written
 to standard error.
 
 ## Recovery
@@ -133,7 +162,18 @@ Existing GitHub assets are reused only when their digests match.
 Conflicting tags or assets cause publication to stop.
 
 Publication across multiple destinations is not atomic.
-A subsequent invocation can resume an interrupted publication.
+GitHub is published before crates.io after both destinations
+have passed preflight.
+
+Repeat the command with the original source, artifacts and
+Cargo toolchain to resume an interrupted publication.
+
+Recovery requires reproducing the original crate archive.
+If the archive cannot be reproduced, Publication refuses to
+confirm the existing crate version.
+
+A failed command does not imply that no remote mutation occurred.
+Inspect the destinations before attempting recovery.
 
 ## Development
 

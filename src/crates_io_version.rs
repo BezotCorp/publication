@@ -6,6 +6,7 @@ pub(crate) struct CratesIoVersion {
     crate_name: String,
     num: String,
     yanked: bool,
+    checksum: String,
 }
 
 impl CratesIoVersion {
@@ -19,5 +20,9 @@ impl CratesIoVersion {
 
     pub(crate) fn yanked(&self) -> bool {
         self.yanked
+    }
+
+    pub(crate) fn checksum(&self) -> &str {
+        &self.checksum
     }
 }

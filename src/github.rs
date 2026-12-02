@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::sha256;
+
 use crate::{
     destination_report::DestinationReport, github_asset::GithubAsset, github_policy::GithubPolicy,
     github_release::GithubRelease, github_transport, publication_state::PublicationState,
@@ -186,9 +188,9 @@ impl Github {
 
             if asset.is_uploaded()
                 && !asset.digest().is_some_and(|digest| {
-                    digest.strip_prefix("sha256:").is_some_and(|hash| {
-                        hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
+                    digest
+                        .strip_prefix("sha256:")
+                        .is_some_and(|hash| sha256::is_valid(hash))
                 })
             {
                 invalid = true;

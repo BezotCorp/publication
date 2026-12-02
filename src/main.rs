@@ -1,9 +1,11 @@
 mod application;
 mod artifact;
+mod cargo_package;
 mod check;
 mod check_arguments;
 mod cli;
 mod command;
+mod crate_package;
 mod crate_publication;
 mod crates_io;
 mod crates_io_response;
@@ -21,6 +23,8 @@ mod publication_report;
 mod publication_state;
 mod publish;
 mod publish_arguments;
+mod registry_error;
+mod sha256;
 
 fn main() -> std::process::ExitCode {
     application::execute()

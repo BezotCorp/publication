@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 
+use crate::publication_report::PublicationReport;
+
 use crate::{
     artifact::Artifact, crate_publication::CratePublication, github_publication::GithubPublication,
     publish_arguments::PublishArguments,
 };
 
-pub(crate) fn execute(arguments: PublishArguments) -> Result<(), String> {
+pub(crate) fn execute(arguments: PublishArguments) -> Result<PublicationReport, String> {
     if arguments.github().is_none() && arguments.crates_io().is_none() {
         return Err("At least one destination is required".into());
     }
@@ -51,18 +53,30 @@ pub(crate) fn execute(arguments: PublishArguments) -> Result<(), String> {
         None
     };
 
+    if let Some((publication, _)) = &github {
+        publication.preflight(&artifacts)?;
+    }
+
     let crate_publication = arguments
         .crates_io()
-        .map(|name| CratePublication::new(name.to_owned(), arguments.version().clone()))
+        .map(|name| {
+            CratePublication::prepare(
+                name.to_owned(),
+                arguments.version().clone(),
+                arguments.commit(),
+            )
+        })
         .transpose()?;
 
+    let mut destinations = Vec::new();
+
     if let Some((publication, notes)) = github {
-        publication.publish(&artifacts, notes)?;
+        destinations.push(publication.publish(&artifacts, notes)?);
     }
 
     if let Some(publication) = crate_publication {
-        publication.publish()?;
+        destinations.push(publication.publish(arguments.commit())?);
     }
 
-    Ok(())
+    PublicationReport::new(destinations)
 }
