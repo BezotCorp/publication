@@ -1,0 +1,13 @@
+[package]
+name = "bezotcorp-publication"
+version = "0.1.0"
+edition = "2024"
+description = "Secure and reliable artifact publication"
+repository = "https://github.com/BezotCorp/publication"
+readme = "README.md"
+
+[[bin]]
+name = "publication"
+path = "src/main.rs"
+
+[dependencies]
